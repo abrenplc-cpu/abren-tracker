@@ -6,7 +6,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
 const multer = require('multer');
-const Database = require('better-sqlite3');
+const { DatabaseSync } = require('node:sqlite'); // built into Node 22, nothing to compile
 
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const PORT = Number(process.env.PORT || 3000);
@@ -21,9 +21,8 @@ const RECEIPT_DIR = path.join(DATA_DIR, 'receipts');
 fs.mkdirSync(RECEIPT_DIR, { recursive: true });
 
 // ---------- database ----------
-const db = new Database(path.join(DATA_DIR, 'abren.db'));
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+const db = new DatabaseSync(path.join(DATA_DIR, 'abren.db'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,              -- Telegram user id
