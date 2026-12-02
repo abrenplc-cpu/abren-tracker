@@ -127,6 +127,8 @@ function bankTxn(bank_id, amount, kind, ref_id, note, by, date) {
   if (!bank_id) throw httpErr(400, 'Add a bank account first (Money > Banks).');
   db.prepare('INSERT INTO bank_txns (bank_id,amount,kind,ref_id,note,date,created_by) VALUES (?,?,?,?,?,?,?)').run(bank_id, amount, kind, ref_id ?? null, note || null, date || today(), by || null);
 }
+let TX = 0;
+function tx(fn) { if (TX) return fn(); TX++; db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } finally { TX--; } }
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }
 
 // invoices / receivables
@@ -525,7 +527,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 const upload = multer({
   storage: multer.diskStorage({ destination: RECEIPT_DIR,
     filename: (req, file, cb) => cb(null, crypto.randomBytes(12).toString('hex') + (path.extname(file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.jpg')) }),
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: 20 * 1024 * 1024 },
   fileFilter: (req, file, cb) => cb(null, /^image\/|^application\/pdf$/.test(file.mimetype)),
 });
 const api = express.Router();
@@ -534,7 +536,7 @@ const num = v => (v === '' || v == null ? 0 : Number(v));
 const W = fn => (req, res, next) => { try { const out = fn(req, res); if (out instanceof Promise) out.catch(next); } catch (e) { next(e); } };
 
 api.get('/me', (req, res) => res.json({ ...req.user, ...holder(req.user.id), settings: { payday: N('payday'), flag_days: N('flag_days'), request_limit: N('request_limit'), receipt_hours: N('receipt_hours'), summary_hour: N('summary_hour') },
-  categories: { direct: DIRECT, indirect: INDIRECT }, aiReady: !!AI_KEY }));
+  categories: { direct: DIRECT, indirect: INDIRECT }, aiReady: !!AI_KEY, sampleLoaded: !!setting('sample') }));
 api.put('/me', active, W((req, res) => {
   if (req.body.default_project !== undefined) db.prepare('UPDATE users SET default_project=? WHERE id=?').run(req.body.default_project || null, req.user.id);
   res.json({ ok: true });
@@ -640,15 +642,13 @@ function insertExpense(b, user, file) {
   if (paid_from === 'bank' && user.role !== 'partner' && !b.request_id) throw httpErr(403, 'Only partners can record bank payments.');
   const bank_id = paid_from === 'bank' ? (Number(b.bank_id) || defaultBank()) : null;
   const holder_id = paid_from === 'cash' ? (Number(b.holder_id) || user.id) : null;
-  db.exec('BEGIN');
-  try {
+  return tx(() => {
     const r = db.prepare('INSERT INTO expenses (project_id,category,amount,date,vendor,note,receipt,created_by,paid_from,holder_id,bank_id,request_id,cost_type) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(projectId, b.category, amount, b.date || today(), b.payee || b.vendor || null, b.note || null, file || null, user.id, paid_from, holder_id, bank_id, b.request_id || null, costType(b.category, projectId));
     if (paid_from === 'bank') bankTxn(bank_id, -amount, 'expense', r.lastInsertRowid, `${b.category}: ${b.payee || ''}`, user.id, b.date);
-    db.exec('COMMIT');
     rememberPayee(b.payee || b.vendor);
     return r.lastInsertRowid;
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  });
 }
 api.get('/expenses', active, W((req, res) => {
   const month = req.query.month || today().slice(0, 7);
@@ -927,6 +927,69 @@ api.post('/users/:id/unblock', partner, W((req, res) => {
   res.json({ ok: true });
 }));
 
+
+// ---------- sample data (one project that touches every screen; removable) ----------
+api.post('/sample', partner, W((req, res) => {
+  if (setting('sample')) throw httpErr(400, 'Sample data is already loaded.');
+  const ids = { banks: [], projects: [], requests: [], cash: [], followups: [], debts: [], employees: [], commissions: [] };
+  const uid = req.user.id, t = today(), D = n => addDays(t, n);
+  const staff = db.prepare("SELECT id FROM users WHERE role='staff' AND hold=0 LIMIT 1").get()?.id || uid;
+  tx(() => {
+    const bank = db.prepare("INSERT INTO banks (name,account) VALUES ('Sample Bank','Demo ···0000')").run().lastInsertRowid; ids.banks.push(bank);
+    bankTxn(bank, 500000, 'opening', null, 'Sample opening balance', uid);
+    const pid = db.prepare(`INSERT INTO projects (name,client,contract_value,budget,start_date,end_date,progress,status,type)
+      VALUES ('Sample: Bole Office Fit-out','Sample Client PLC',900000,700000,?,?,62,'active','build')`).run(D(-30), D(4)).lastInsertRowid; ids.projects.push(pid);
+    const inv = (title, amt, due) => db.prepare('INSERT INTO invoices (project_id,client,title,amount,due_date,created_by) VALUES (?,?,?,?,?,?)').run(pid, 'Sample Client PLC', title, amt, due, uid).lastInsertRowid;
+    const adv = inv('Advance 40%', 360000, D(-30)); inv('2nd payment 40%', 360000, D(2)); inv('Final 20%', 180000, D(-6));
+    const pay = db.prepare('INSERT INTO payments (invoice_id,amount,bank_id,date,created_by) VALUES (?,?,?,?,?)').run(adv, 360000, bank, D(-29), uid).lastInsertRowid;
+    bankTxn(bank, 360000, 'client_payment', pay, 'Sample Client PLC: Advance 40%', uid, D(-29));
+    const exp = (cat, amt, payee, from, holder, day) => insertExpense({ project_id: pid, category: cat, amount: amt, payee, paid_from: from, bank_id: bank, holder_id: holder, date: D(day), note: 'Sample' }, req.user, null);
+    exp('Materials', 185000, 'Sample Gypsum Supplier', 'bank', null, -20); exp('Labour', 96000, 'Sample daily labour', 'bank', null, -10); exp('Subcontractors', 60000, 'Sample Electric', 'bank', null, -5);
+    ids.cash.push(db.prepare('INSERT INTO cash_moves (user_id,amount,bank_id,note,date,created_by) VALUES (?,?,?,?,?,?)').run(staff, 25000, bank, 'Sample cash', D(-3), uid).lastInsertRowid);
+    bankTxn(bank, -25000, 'cash_out', null, 'Sample cash given', uid, D(-3));
+    exp('Transport', 3500, 'Sample transport', 'cash', staff, -2);
+    const rq = (payee, amt, cat, note, by) => db.prepare('INSERT INTO requests (user_id,project_id,payee,amount,category,note) VALUES (?,?,?,?,?,?)').run(by, pid, payee, amt, cat, note).lastInsertRowid;
+    ids.requests.push(rq('Sample Paint House', 14000, 'Materials', 'Sample: paint for reception (waiting for approval)', staff));
+    const r2 = rq('Sample Tiles Shop', 22000, 'Materials', 'Sample: floor tiles (receipt due)', staff); ids.requests.push(r2);
+    db.prepare("UPDATE requests SET status='approved', source='bank', bank_id=?, approved_by=?, approved_at=?, due_at=? WHERE id=?")
+      .run(bank, uid, new Date(Date.now() - 30 * 3600e3).toISOString(), new Date(Date.now() + 18 * 3600e3).toISOString(), r2);
+    const task = (title, day, status, who) => db.prepare('INSERT INTO tasks (project_id,title,day,status,assignee_id,created_by,done_at) VALUES (?,?,?,?,?,?,?)').run(pid, title, D(day), status, who, uid, status === 'done' ? nowIso() : null);
+    task('Sample: gypsum ceiling, meeting room', 0, 'done', staff); task('Sample: electrical first fix', 0, 'doing', staff);
+    task('Sample: primer coat, reception', 0, 'todo', uid); task('Sample: install doors', 1, 'todo', staff); task('Sample: site cleaning', -1, 'done', staff);
+    const fu = (kind, title, note, day, time) => ids.followups.push(db.prepare('INSERT INTO followups (kind,title,note,phone,owner_id,due_date,due_time,created_by) VALUES (?,?,?,?,?,?,?,?)').run(kind, title, note, '+251900000000', uid, D(day), time, uid).lastInsertRowid);
+    fu('payment', 'Sample: collect Br 180,000 final payment', 'Sample Client PLC, 6 days late', 0, '10:00'); fu('client', 'Sample: site walk with client', 'Show progress photos', 0, '15:00'); fu('supplier', 'Sample: confirm door delivery', 'Sample door supplier', 1, '09:00');
+    const debt = (dir, party, what, amt, due) => ids.debts.push(db.prepare('INSERT INTO debts (direction,party,what,amount,due_date,created_by) VALUES (?,?,?,?,?,?)').run(dir, party, what, amt, due, uid).lastInsertRowid);
+    debt('we_owe', 'Sample Gypsum Supplier', 'Sample supplier credit', 35000, D(5)); debt('owed_to_us', 'Sample staff advance', 'Sample salary advance', 5000, null);
+    ids.commissions.push(db.prepare("INSERT INTO commissions (project_id,person,basis,amount) VALUES (?,'Sample: referral agent','5% of Br 900,000',45000)").run(pid).lastInsertRowid);
+    ids.employees.push(db.prepare("INSERT INTO employees (name,role,gross) VALUES ('Sample Employee','Site supervisor',25000)").run().lastInsertRowid);
+    setSetting('sample', JSON.stringify(ids));
+  });
+  res.json({ ok: true });
+}));
+api.delete('/sample', partner, W((req, res) => {
+  const ids = JSON.parse(setting('sample') || 'null'); if (!ids) throw httpErr(400, 'No sample data to remove.');
+  const del = (table, list) => list.forEach(id => db.prepare(`DELETE FROM ${table} WHERE id=?`).run(id));
+  tx(() => {
+    for (const pid of ids.projects) {
+      db.prepare('DELETE FROM expenses WHERE project_id=?').run(pid);
+      db.prepare('DELETE FROM requests WHERE project_id=?').run(pid);
+    }
+    del('requests', ids.requests); del('cash_moves', ids.cash); del('followups', ids.followups); del('debts', ids.debts);
+    del('commissions', ids.commissions); del('employees', ids.employees); del('projects', ids.projects);
+    for (const b of ids.banks) {
+      db.prepare('DELETE FROM cash_moves WHERE bank_id=?').run(b);
+      db.prepare('DELETE FROM expenses WHERE bank_id=?').run(b);
+      db.prepare('DELETE FROM payments WHERE bank_id=?').run(b);
+      db.prepare('DELETE FROM bank_txns WHERE bank_id=?').run(b);
+      db.prepare('DELETE FROM banks WHERE id=?').run(b);
+    }
+    db.prepare("DELETE FROM settings WHERE key='sample'").run();
+  });
+  db.prepare("UPDATE users SET hold=0, hold_reason=NULL WHERE hold=1").run();
+  db.prepare('SELECT id FROM users').all().forEach(u => { const o = openReceipts(u.id).filter(x => Date.parse(x.due_at) < Date.now()); if (o.length) db.prepare('UPDATE users SET hold=1 WHERE id=?').run(u.id); });
+  res.json({ ok: true });
+}));
+
 // CSV export
 api.get('/export.csv', partner, W((req, res) => {
   const rows = expenseQuery(req, { limit: 100000 });
@@ -937,6 +1000,8 @@ api.get('/export.csv', partner, W((req, res) => {
 }));
 
 app.use('/api', api);
-app.use((err, req, res, next) => { if (!err.status) console.error(err); res.status(err.status || 500).json({ error: err.message || 'Server error' }); });
+app.use((err, req, res, next) => {
+  if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'Receipt file is too big. Max 20 MB.' });
+  if (!err.status) console.error(err); res.status(err.status || 500).json({ error: err.message || 'Server error' }); });
 if (require.main === module) app.listen(PORT, () => console.log(`Abren tracker v2 on :${PORT}`));
 module.exports = { app, db, tick, promises };

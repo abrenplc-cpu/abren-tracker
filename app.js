@@ -394,7 +394,8 @@ const SCREENS = {
       <div class="g row" data-go="requests"><span>My requests and receipts</span><b>&#8250;</b></div>
       <div class="g row" data-go="expenses"><span>My expenses</span><b>&#8250;</b></div>
       <div class="g row" data-go="follow"><span>Follow-ups</span><b>&#8250;</b></div>
-      ${isP() ? `<div class="sec">Partner settings</div><div class="g row" data-go="team"><span>Team and access</span><b>&#8250;</b></div>` : ''}
+      ${isP() ? `<div class="sec">Partner settings</div><div class="g row" data-go="team"><span>Team and access</span><b>&#8250;</b></div>
+      <div class="g row" data-act="${m.sampleLoaded ? 'removeSample' : 'loadSample'}"><span>${m.sampleLoaded ? 'Remove sample data' : 'Load sample project'}</span><b class="${m.sampleLoaded ? 't-r' : 't-o'}">${m.sampleLoaded ? 'Remove' : 'Load'}</b></div>` : ''}
       <div class="sec">Rules</div>
       <div class="g row" ${isP() ? 'data-act="settings"' : ''}><span>Red flag before deadline</span><b>${m.settings.flag_days} days</b></div>
       <div class="g row" ${isP() ? 'data-act="settings"' : ''}><span>Request needed above</span><b>${br(m.settings.request_limit)}</b></div>
@@ -655,6 +656,17 @@ const ACT = {
     });
   },
 
+  loadSample(d, el) {
+    sheet(`<h2>Load sample project</h2><div class="mini" style="margin:6px 0 4px">Adds one sample project with a Sample Bank, payments to collect, expenses, cash, requests, tasks, follow-ups, a debt, a commission and a sample employee, so you can see every screen working.</div>
+      <div class="info" style="margin-top:10px">Everything is marked Sample. Remove it all with one tap from Me when you are done.</div><button class="btn" id="go">Load sample</button>`, (s, close) => {
+      s.querySelector('#go').onclick = e => submit(e.target, async () => { await api('/sample', { body: {} }); ME.sampleLoaded = true; close(); toast('Sample project loaded'); go('home'); });
+    });
+  },
+  removeSample() {
+    sheet(`<h2>Remove sample data?</h2><div class="mini" style="margin:6px 0">Deletes the sample project, Sample Bank and everything marked Sample. Your real data stays.</div><button class="btn" id="go" style="background:var(--red)">Remove sample data</button>`, (s, close) => {
+      s.querySelector('#go').onclick = e => submit(e.target, async () => { await api('/sample', { method: 'DELETE' }); close(); toast('Sample data removed'); reload(); });
+    });
+  },
   settings() {
     const st = ME.settings;
     sheet(`<h2>Rules</h2><label>Red flag days before deadline</label><input name="flag_days" type="number" value="${st.flag_days}"><label>Payment request needed above (Br)</label><input name="request_limit" type="number" value="${st.request_limit}">
