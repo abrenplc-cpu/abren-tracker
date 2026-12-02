@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Abren Project Tracker</title>
+<link rel="icon" href="icon.png">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--k:#111;--o:#F26B1D;--o2:#FFF1E8;--g:#6b6b6b;--l:#ececec;--bg:#f5f5f4;--w:#fff;--green:#1f9d55;--yellow:#e0a100;--red:#d93025}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--k);padding-bottom:84px}
+header{background:var(--k);color:#fff;padding:14px 16px 12px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:5;border-bottom:3px solid var(--o)}
+header img{height:26px;display:block}
+header .who{font-size:12px;opacity:.8;text-align:right}
+main{padding:14px 14px 20px;max-width:720px;margin:0 auto}
+h1{font-size:20px;margin:4px 0 12px}
+h2{font-size:15px;margin:18px 0 8px;display:flex;justify-content:space-between;align-items:center}
+.card{background:var(--w);border-radius:14px;padding:14px;margin-bottom:10px;box-shadow:0 1px 0 rgba(0,0,0,.04)}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.kpi{background:var(--w);border-radius:14px;padding:12px}
+.kpi .lb{font-size:12px;color:var(--g)}.kpi .v{font-size:19px;font-weight:700;margin-top:2px;white-space:nowrap}
+.kpi .s{font-size:11.5px;color:var(--g);margin-top:2px}
+.kpi.dark{background:var(--k);color:#fff}.kpi.dark .lb,.kpi.dark .s{color:#bbb}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.muted{color:var(--g);font-size:12.5px}
+.pill{font-size:11px;font-weight:700;letter-spacing:.04em;padding:3px 8px;border-radius:99px;text-transform:uppercase;white-space:nowrap}
+.pill.green{background:#e3f5ea;color:var(--green)}.pill.yellow{background:#fff4d1;color:#9a6c00}.pill.red{background:#fde4e2;color:var(--red)}.pill.grey{background:#eee;color:#555}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px}
+.dot.green{background:var(--green)}.dot.yellow{background:var(--yellow)}.dot.red{background:var(--red)}
+.bar{height:7px;background:var(--l);border-radius:9px;overflow:hidden;margin-top:6px;position:relative}
+.bar i{display:block;height:100%;background:var(--k);border-radius:9px}
+.bar.o i{background:var(--o)}
+.bars{display:grid;grid-template-columns:62px 1fr 38px;gap:4px 8px;align-items:center;font-size:12px;color:var(--g);margin-top:8px}
+.bars .bar{margin:0}
+.proj{cursor:pointer}
+.proj .nm{font-weight:700;font-size:15.5px}
+.money{font-weight:700}
+.neg{color:var(--red)}
+.exp{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--l)}
+.exp:last-child{border:0}
+.exp .ic{width:38px;height:38px;border-radius:10px;background:var(--o2);color:var(--o);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;flex:none;overflow:hidden}
+.exp .ic img{width:100%;height:100%;object-fit:cover}
+.exp .mid{flex:1;min-width:0}.exp .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.exp .amt{font-weight:700;white-space:nowrap}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--w);border-top:1px solid var(--l);display:flex;justify-content:space-around;align-items:center;padding:6px 4px calc(8px + env(safe-area-inset-bottom));z-index:6}
+nav button{background:none;border:0;font:600 11px inherit;color:var(--g);display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 10px;font-family:inherit}
+nav button.on{color:var(--k)}nav button svg{width:22px;height:22px}
+nav .add{background:var(--o);color:#fff;width:54px;height:54px;border-radius:50%;margin-top:-26px;box-shadow:0 4px 14px rgba(242,107,29,.45);justify-content:center}
+nav .add svg{width:26px;height:26px}
+.btn{background:var(--k);color:#fff;border:0;border-radius:12px;padding:13px 16px;font:700 15px inherit;font-family:inherit;width:100%;margin-top:8px}
+.btn.o{background:var(--o)}.btn.ghost{background:#fff;color:var(--k);border:1px solid var(--l)}.btn.sm{width:auto;padding:7px 12px;font-size:13px;margin:0;border-radius:10px}
+.btn:disabled{opacity:.5}
+label{display:block;font-size:12.5px;color:var(--g);margin:12px 0 5px;font-weight:600}
+input,select,textarea{width:100%;font:16px inherit;font-family:inherit;padding:11px 12px;border:1px solid #ddd;border-radius:11px;background:#fff;color:var(--k)}
+textarea{min-height:64px}
+.chips{display:flex;flex-wrap:wrap;gap:7px}
+.chip{border:1px solid #ddd;background:#fff;border-radius:99px;padding:7px 12px;font-size:13.5px}
+.chip.on{background:var(--k);color:#fff;border-color:var(--k)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.photo{border:2px dashed #d8d8d8;border-radius:14px;padding:16px;text-align:center;color:var(--g);font-size:13.5px;background:#fff;position:relative}
+.photo img{max-width:100%;max-height:220px;border-radius:10px;display:block;margin:0 auto}
+.photo input{position:absolute;inset:0;opacity:0}
+.gantt{position:relative;margin-top:6px}
+.gt{display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center;margin:7px 0;font-size:12.5px}
+.gt .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gt .tr{position:relative;height:16px;background:#f1f1f1;border-radius:5px}
+.gt .tr i{position:absolute;top:0;height:100%;border-radius:5px;background:#cfcfcf}
+.gt .tr i b{display:block;height:100%;background:var(--k);border-radius:5px}
+.gt .tr i.late b{background:var(--red)}
+.today{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--o);z-index:2}
+.rag{border-radius:14px;padding:14px;margin-bottom:10px;color:#fff}
+.rag.green{background:var(--green)}.rag.yellow{background:#c98f00}.rag.red{background:var(--red)}
+.rag b{font-size:16px;display:block;margin-bottom:2px}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:flex;align-items:center;justify-content:center;padding:16px}
+.sheet img{max-width:100%;max-height:85vh;border-radius:10px}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--k);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:30;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.empty{text-align:center;color:var(--g);padding:26px 10px;font-size:14px}
+.demo{background:var(--o2);color:#8a3a07;font-size:12px;text-align:center;padding:6px}
+.catrow{display:grid;grid-template-columns:110px 1fr 90px;gap:8px;align-items:center;font-size:13px;margin:6px 0}
+.catrow .bar{margin:0}
+.seg{display:flex;background:#e9e9e9;border-radius:11px;padding:3px;gap:3px;margin-bottom:10px;overflow-x:auto}
+.seg button{flex:1;border:0;background:none;border-radius:9px;padding:8px 10px;font:600 13px inherit;font-family:inherit;color:var(--g);white-space:nowrap}
+.seg button.on{background:#fff;color:var(--k);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.legend{font-size:12px;color:var(--g);line-height:1.6}
+</style>
+</head>
+<body>
+<div id="demo" class="demo" hidden>Demo with sample data · view as <a href="#" onclick="switchAs('partner');return false"><b>Partner</b></a> | <a href="#" onclick="switchAs('staff');return false"><b>Site staff</b></a></div>
+<header><img src="logo-white.png" alt="abren"><div class="who" id="who"></div></header>
+<main id="view"></main>
+<nav id="nav" hidden>
+  <button data-t="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
+  <button data-t="schedule"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Schedule</button>
+  <button data-t="add" class="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button data-t="expenses"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Expenses</button>
+  <button data-t="team"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.6.2 4.6 1.8 5.3 4.9"/></svg><span id="teamLb">Team</span></button>
+</nav>
+<script src="demo.js"></script>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+const DEMO = !(tg && tg.initData) && (location.protocol !== 'http:' && location.protocol !== 'https:' || /[?&]demo/.test(location.search) || location.hostname === 'localhost');
+const PROJECT_CATS = ['Materials','Labour','Subcontractor','Transport','Equipment','Furniture','Lighting & electrical','Other'];
+const OFFICE_CATS = ['Rent','Salary','Utilities','Tax','Fuel','Marketing','Office supplies','Other'];
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const br = n => 'Br ' + Math.round(n || 0).toLocaleString('en-US');
+const brk = n => { n = Math.round(n || 0); const a = Math.abs(n); return (n < 0 ? '-' : '') + 'Br ' + (a >= 1e6 ? (a/1e6).toFixed(2) + 'M' : a >= 1e4 ? Math.round(a/1e3) + 'K' : a.toLocaleString('en-US')); };
+const pct = x => Math.round((x || 0) * 100) + '%';
+const today = () => new Date().toISOString().slice(0, 10);
+const fmtD = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+const RAGTXT = { green: 'On track', yellow: 'Watch', red: 'At risk' };
+let ME = null, TAB = 'home', CACHE = {};
+
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#111111'); tg.setBackgroundColor('#f5f5f4'); } catch (e) {} }
+function haptic(t) { try { tg.HapticFeedback.notificationOccurred(t || 'success'); } catch (e) {} }
+function toast(m) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = m; document.body.appendChild(d); setTimeout(() => d.remove(), 2400); }
+
+// ---------------- API ----------------
+async function api(path, opt = {}) {
+  if (DEMO) return Mock.handle(path, opt);
+  const headers = { 'X-Telegram-Init-Data': tg.initData };
+  if (opt.json) { headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(opt.json); }
+  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers, body: opt.body });
+  if (opt.raw) { if (!r.ok) throw new Error('Could not load'); return r; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+async function receiptURL(id) {
+  if (CACHE['r' + id]) return CACHE['r' + id];
+  if (DEMO) return Mock.receipt(id);
+  const r = await api('/receipts/' + id, { raw: true });
+  return CACHE['r' + id] = URL.createObjectURL(await r.blob());
+}
+
+// ---------------- navigation ----------------
+const stack = [];
+function go(fn, push = true) { if (push) stack.push(fn); render(fn); }
+function back() { stack.pop(); render(stack[stack.length - 1] || (() => tabView(TAB))); }
+async function render(fn) {
+  window.scrollTo(0, 0);
+  if (tg) { stack.length > 1 ? tg.BackButton.show() : tg.BackButton.hide(); }
+  try { await fn(); } catch (e) { $('#view').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
+}
+if (tg) tg.BackButton.onClick(back);
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  const t = b.dataset.t;
+  if (t === 'add') return go(() => addExpense());
+  TAB = t; document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  stack.length = 0; go(() => tabView(t));
+});
+function tabView(t) { return ({ home, schedule, expenses, team })[t](); }
+const P = () => ME.role === 'partner';
+
+// ---------------- screens ----------------
+async function home() {
+  const d = await api('/dashboard'); CACHE.projects = d.projects;
+  let h = `<h1>${P() ? 'Company overview' : 'Hello, ' + esc(ME.name.split(' ')[0])}</h1>`;
+  if (P()) {
+    const t = d.totals, gap = t.forecastProfit - t.expectedProfit;
+    h += `<div class="kpis">
+      <div class="kpi dark"><div class="lb">Forecast profit</div><div class="v">${brk(t.forecastProfit)}</div><div class="s">Expected ${brk(t.expectedProfit)} · <span style="color:${gap < 0 ? '#ff8a80' : '#8be3a9'}">${gap < 0 ? '' : '+'}${brk(gap)}</span></div></div>
+      <div class="kpi"><div class="lb">Contract value</div><div class="v">${brk(t.contract)}</div><div class="s">${d.projects.length} projects</div></div>
+      <div class="kpi"><div class="lb">Project spend</div><div class="v">${brk(t.spent)}</div><div class="s">All projects to date</div></div>
+      <div class="kpi"><div class="lb">Abren office, this month</div><div class="v">${brk(d.overheadMonth)}</div><div class="s">Net after office: ${brk(t.forecastProfit - d.overheadTotal)}</div></div>
+    </div>`;
+    const c = { green: 0, yellow: 0, red: 0 }; d.projects.forEach(p => c[p.rag]++);
+    h += `<div class="card row" style="justify-content:flex-start;gap:16px;font-weight:700"><span><span class="dot green"></span>${c.green} on track</span><span><span class="dot yellow"></span>${c.yellow} watch</span><span><span class="dot red"></span>${c.red} at risk</span></div>`;
+  }
+  h += `<h2>Projects ${P() ? '<button class="btn sm o" onclick="go(()=>editProject())">+ New</button>' : ''}</h2>`;
+  h += d.projects.length ? d.projects.map(projCard).join('') : `<div class="card empty">No projects yet.${P() ? ' Tap + New to add the first one.' : ''}</div>`;
+  h += `<h2>${P() ? 'Latest expenses' : 'My latest expenses'}</h2><div class="card">${expList(d.recent)}</div>`;
+  $('#view').innerHTML = h; loadThumbs();
+}
+function projCard(p) {
+  const st = p.status === 'done' ? '<span class="pill grey">Done</span>' : p.status === 'on_hold' ? '<span class="pill grey">On hold</span>' : '';
+  return `<div class="card proj" onclick="go(()=>project(${p.id}))">
+    <div class="row"><div><div class="nm">${P() ? `<span class="dot ${p.rag}"></span>` : ''}${esc(p.name)}</div><div class="muted">${esc(p.client || '')}${p.end_date ? ' · due ' + fmtD(p.end_date) : ''}${p.late ? ' · <b class="neg">late</b>' : ''}</div></div>
+    ${st || (P() ? `<span class="pill ${p.rag}">${RAGTXT[p.rag]}</span>` : '')}</div>
+    ${P() ? `<div class="row" style="margin-top:8px"><span class="muted">Forecast profit</span><span class="money ${p.forecastProfit < 0 ? 'neg' : ''}">${br(p.forecastProfit)} <span class="muted">/ ${br(p.expectedProfit)}</span></span></div>` : ''}
+    <div class="bars"><span>Work done</span><div class="bar"><i style="width:${p.progress}%"></i></div><span>${p.progress}%</span>
+    ${p.timeUsed != null ? `<span>Time used</span><div class="bar o"><i style="width:${pct(p.timeUsed)}"></i></div><span>${pct(p.timeUsed)}</span>` : ''}
+    ${P() ? `<span>Budget used</span><div class="bar o"><i style="width:${Math.min(100, p.budgetUsed * 100)}%;background:${p.budgetUsed > 1 ? 'var(--red)' : ''}"></i></div><span>${pct(p.budgetUsed)}</span>` : ''}</div>
+  </div>`;
+}
+function expList(list, showProject = true) {
+  if (!list.length) return '<div class="empty">No expenses yet.</div>';
+  return list.map(e => `<div class="exp">
+    <div class="ic" ${e.receipt ? `data-rid="${e.id}" onclick="viewReceipt(${e.id})"` : ''}>${esc((e.category || '?').slice(0, 2).toUpperCase())}</div>
+    <div class="mid"><div class="t">${esc(e.category)}${e.vendor ? ' · ' + esc(e.vendor) : ''}</div>
+      <div class="muted">${fmtD(e.date)} · ${esc(e.by_name)}${showProject ? ' · ' + esc(e.project_name || 'Abren office') : ''}${e.note ? ' · ' + esc(e.note) : ''}</div></div>
+    <div style="text-align:right"><div class="amt">${br(e.amount)}</div>${(P() || e.created_by === ME.id) ? `<a class="muted" onclick="delExpense(${e.id})">Delete</a>` : ''}</div></div>`).join('');
+}
+async function loadThumbs() {
+  for (const el of document.querySelectorAll('[data-rid]')) {
+    try { const u = await receiptURL(el.dataset.rid); el.innerHTML = `<img src="${u}" alt="">`; } catch (e) {}
+  }
+}
+async function viewReceipt(id) {
+  const u = await receiptURL(id); const s = document.createElement('div'); s.className = 'sheet';
+  s.innerHTML = `<img src="${u}" alt="receipt">`; s.onclick = () => s.remove(); document.body.appendChild(s);
+}
+async function delExpense(id) {
+  const ok = await confirmBox('Delete this expense and its receipt?'); if (!ok) return;
+  await api('/expenses/' + id, { method: 'DELETE' }); toast('Deleted'); render(stack[stack.length - 1] || (() => tabView(TAB)));
+}
+function confirmBox(msg) { return new Promise(r => tg && tg.showConfirm && !DEMO ? tg.showConfirm(msg, r) : r(confirm(msg))); }
+
+async function project(id) {
+  const d = await api('/projects/' + id), p = d.project;
+  let h = `<h1>${esc(p.name)}</h1><div class="muted" style="margin:-8px 0 12px">${esc(p.client || '')} · ${fmtD(p.start_date)} to ${fmtD(p.end_date)}</div>`;
+  if (P()) {
+    const gapPct = p.expectedProfit > 0 ? (p.expectedProfit - p.forecastProfit) / p.expectedProfit : 0;
+    const why = p.rag === 'green' ? 'Forecast profit is at or above what was expected.'
+      : p.forecastProfit < 0 ? 'Forecast shows a loss on this project.'
+      : `Forecast profit is ${pct(gapPct)} below expected.`;
+    h += `<div class="rag ${p.rag}"><b>${RAGTXT[p.rag]}</b>${why}</div>
+    <div class="kpis">
+      <div class="kpi"><div class="lb">Contract value</div><div class="v">${brk(p.contract_value)}</div><div class="s">Budget ${brk(p.budget)}</div></div>
+      <div class="kpi"><div class="lb">Spent so far</div><div class="v">${brk(p.spent)}</div><div class="s">${pct(p.budgetUsed)} of budget</div></div>
+      <div class="kpi"><div class="lb">Expected profit</div><div class="v">${brk(p.expectedProfit)}</div><div class="s">${pct(p.contract_value ? p.expectedProfit / p.contract_value : 0)} margin</div></div>
+      <div class="kpi dark"><div class="lb">Forecast profit</div><div class="v">${brk(p.forecastProfit)}</div><div class="s">${pct(p.margin)} margin</div></div>
+    </div>
+    <div class="row" style="gap:8px"><button class="btn ghost sm" onclick="go(()=>editProject(${p.id}))">Edit project</button><button class="btn ghost sm" onclick="go(()=>editTask(null,${p.id}))">+ Schedule item</button></div>`;
+  }
+  h += `<h2>Schedule <span class="muted">${p.progress}% done${p.late ? ' · <b class="neg">past due date</b>' : ''}</span></h2><div class="card">${gantt(p, d.tasks)}</div>`;
+  if (P() && d.byCategory.length) {
+    const mx = Math.max(...d.byCategory.map(c => c.total));
+    h += `<h2>Spend by category</h2><div class="card">${d.byCategory.map(c => `<div class="catrow"><span>${esc(c.category)}</span><div class="bar o"><i style="width:${c.total / mx * 100}%"></i></div><span style="text-align:right;font-weight:600">${brk(c.total)}</span></div>`).join('')}</div>`;
+  }
+  h += `<h2>${P() ? 'Expenses' : 'My expenses'} <button class="btn sm o" onclick="go(()=>addExpense(${p.id}))">+ Add</button></h2><div class="card">${expList(d.expenses, false)}</div>`;
+  $('#view').innerHTML = h; loadThumbs();
+}
+function gantt(p, tasks) {
+  if (!tasks.length) return `<div class="empty">No schedule items yet.${P() ? ' Tap + Schedule item.' : ''}</div>`;
+  const ds = tasks.flatMap(t => [t.start_date, t.end_date]).concat([p.start_date, p.end_date]).filter(Boolean).map(d => Date.parse(d));
+  const s = Math.min(...ds), e = Math.max(...ds), span = Math.max(1, e - s), now = Date.now();
+  const x = d => ((Date.parse(d) - s) / span * 100);
+  const tl = now >= s && now <= e ? `<div class="today" style="left:calc(118px + (100% - 118px) * ${(now - s) / span})"></div>` : '';
+  return `<div class="gantt">${tl}${tasks.map(t => {
+    const l = t.start_date ? x(t.start_date) : 0, w = Math.max(3, (t.end_date ? x(t.end_date) : 100) - l);
+    const late = t.progress < 100 && t.end_date && Date.parse(t.end_date) < now;
+    return `<div class="gt" onclick="go(()=>editTask(${t.id},${p.id}))"><span class="n">${esc(t.title)}</span><div class="tr"><i class="${late ? 'late' : ''}" style="left:${l}%;width:${w}%"><b style="width:${t.progress}%"></b></i></div></div>`;
+  }).join('')}</div><div class="legend" style="margin-top:8px">Dark = done · grey = remaining · red = late · orange line = today. Tap a row to update.</div>`;
+}
+
+async function editProject(id) {
+  const p = id ? (await api('/projects/' + id)).project : { status: 'active', progress: 0, start_date: today() };
+  $('#view').innerHTML = `<h1>${id ? 'Edit project' : 'New project'}</h1><div class="card">
+    <label>Project name</label><input id="f_name" value="${esc(p.name || '')}" placeholder="e.g. Yon Pictures studio fit-out">
+    <label>Client</label><input id="f_client" value="${esc(p.client || '')}">
+    <div class="grid2"><div><label>Contract value (Br)</label><input id="f_cv" inputmode="decimal" value="${p.contract_value ?? ''}"></div>
+    <div><label>Budget / expected cost (Br)</label><input id="f_bd" inputmode="decimal" value="${p.budget ?? ''}"></div></div>
+    <div class="muted" id="f_ep" style="margin-top:6px"></div>
+    <div class="grid2"><div><label>Start</label><input id="f_s" type="date" value="${p.start_date || ''}"></div><div><label>End</label><input id="f_e" type="date" value="${p.end_date || ''}"></div></div>
+    <div class="grid2"><div><label>Work done (%)</label><input id="f_pg" inputmode="numeric" value="${p.progress ?? 0}"></div>
+    <div><label>Status</label><select id="f_st">${['active', 'on_hold', 'done'].map(s => `<option value="${s}" ${p.status === s ? 'selected' : ''}>${s.replace('_', ' ')}</option>`).join('')}</select></div></div>
+    <button class="btn o" id="f_save">Save project</button>
+    ${id ? '<button class="btn ghost" id="f_del" style="color:var(--red)">Delete project</button>' : ''}</div>`;
+  const ep = () => { const c = +$('#f_cv').value || 0, b = +$('#f_bd').value || 0; $('#f_ep').textContent = c ? `Expected profit: ${br(c - b)} (${pct((c - b) / c)} margin)` : ''; };
+  $('#f_cv').oninput = $('#f_bd').oninput = ep; ep();
+  $('#f_save').onclick = async () => {
+    const body = { name: $('#f_name').value.trim(), client: $('#f_client').value.trim(), contract_value: $('#f_cv').value, budget: $('#f_bd').value, start_date: $('#f_s').value, end_date: $('#f_e').value, progress: $('#f_pg').value, status: $('#f_st').value };
+    if (!body.name) return toast('Add a project name');
+    const r = await api(id ? '/projects/' + id : '/projects', { method: id ? 'PUT' : 'POST', json: body });
+    haptic(); toast('Saved'); stack.pop(); go(() => project(id || r.id), !id ? true : false);
+  };
+  if (id) $('#f_del').onclick = async () => { if (await confirmBox('Delete this project with all its schedule, expenses and receipts?')) { await api('/projects/' + id, { method: 'DELETE' }); stack.length = 0; TAB = 'home'; go(home); } };
+}
+
+async function editTask(id, projectId) {
+  const d = await api('/projects/' + projectId);
+  const t = id ? d.tasks.find(x => x.id === id) : { progress: 0, start_date: d.project.start_date, end_date: d.project.end_date };
+  const ro = !P();
+  $('#view').innerHTML = `<h1>${id ? 'Schedule item' : 'New schedule item'}</h1><div class="muted" style="margin:-8px 0 12px">${esc(d.project.name)}</div><div class="card">
+    <label>Work item</label><input id="t_ti" value="${esc(t.title || '')}" ${ro ? 'disabled' : ''} placeholder="e.g. Gypsum ceiling">
+    <div class="grid2"><div><label>Start</label><input id="t_s" type="date" value="${t.start_date || ''}" ${ro ? 'disabled' : ''}></div><div><label>End</label><input id="t_e" type="date" value="${t.end_date || ''}" ${ro ? 'disabled' : ''}></div></div>
+    <label>Responsible</label><input id="t_a" value="${esc(t.assignee || '')}" ${ro ? 'disabled' : ''}>
+    <label>Done: <b id="t_pv">${t.progress}%</b></label><input id="t_pg" type="range" min="0" max="100" step="5" value="${t.progress}" style="padding:0;border:0">
+    <button class="btn o" id="t_save">Save</button>${id && !ro ? '<button class="btn ghost" id="t_del" style="color:var(--red)">Delete item</button>' : ''}</div>`;
+  $('#t_pg').oninput = e => $('#t_pv').textContent = e.target.value + '%';
+  $('#t_save').onclick = async () => {
+    const body = { project_id: projectId, title: $('#t_ti').value.trim(), start_date: $('#t_s').value, end_date: $('#t_e').value, assignee: $('#t_a').value.trim(), progress: +$('#t_pg').value };
+    if (!body.title) return toast('Add the work item');
+    await api(id ? '/tasks/' + id : '/tasks', { method: id ? 'PUT' : 'POST', json: body }); haptic(); toast('Saved'); back();
+  };
+  if (id && !ro) $('#t_del').onclick = async () => { if (await confirmBox('Delete this schedule item?')) { await api('/tasks/' + id, { method: 'DELETE' }); back(); } };
+}
+
+async function addExpense(projectId) {
+  if (!CACHE.projects) CACHE.projects = (await api('/dashboard')).projects;
+  const projs = CACHE.projects.filter(p => p.status !== 'done');
+  let sel = projectId ? String(projectId) : (projs[0] ? String(projs[0].id) : (P() ? 'abren' : '')), cat = null, file = null;
+  const opts = projs.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('') + (P() ? '<option value="abren">Abren office (company expense)</option>' : '');
+  $('#view').innerHTML = `<h1>Add expense</h1><div class="card">
+    <label>For</label><select id="e_p">${opts}</select>
+    <label>Category</label><div class="chips" id="e_c"></div>
+    <label>Amount (Br)</label><input id="e_a" inputmode="decimal" placeholder="0" style="font-size:22px;font-weight:700">
+    <div class="grid2"><div><label>Date</label><input id="e_d" type="date" value="${today()}"></div><div><label>Paid to</label><input id="e_v" placeholder="Supplier / person"></div></div>
+    <label>Note</label><textarea id="e_n" placeholder="What was bought, quantity…"></textarea>
+    <label>Receipt screenshot or photo</label>
+    <div class="photo" id="e_ph"><div id="e_pv">📷 Tap to add receipt</div><input type="file" id="e_f" accept="image/*,application/pdf"></div>
+    <div class="muted" style="margin-top:8px">Recorded as added by <b>${esc(ME.name)}</b>.</div>
+    <button class="btn o" id="e_save">Save expense</button></div>`;
+  $('#e_p').value = sel;
+  const chips = () => { const cats = sel === 'abren' ? OFFICE_CATS : PROJECT_CATS; if (!cats.includes(cat)) cat = null;
+    $('#e_c').innerHTML = cats.map(c => `<button class="chip ${c === cat ? 'on' : ''}" data-c="${c}">${c}</button>`).join('');
+    $('#e_c').querySelectorAll('.chip').forEach(b => b.onclick = () => { cat = b.dataset.c; chips(); }); };
+  chips(); $('#e_p').onchange = e => { sel = e.target.value; chips(); };
+  $('#e_f').onchange = e => { file = e.target.files[0]; if (!file) return;
+    $('#e_pv').innerHTML = file.type.startsWith('image/') ? `<img src="${URL.createObjectURL(file)}">` : '📄 ' + esc(file.name); };
+  $('#e_save').onclick = async () => {
+    const amount = parseFloat(($('#e_a').value || '').replace(/,/g, ''));
+    if (!sel) return toast('No project to add to');
+    if (!cat) return toast('Pick a category');
+    if (!(amount > 0)) return toast('Enter the amount');
+    const fd = new FormData();
+    fd.append('project_id', sel); fd.append('category', cat); fd.append('amount', amount); fd.append('date', $('#e_d').value);
+    fd.append('vendor', $('#e_v').value.trim()); fd.append('note', $('#e_n').value.trim()); if (file) fd.append('receipt', file);
+    $('#e_save').disabled = true;
+    try { await api('/expenses', { method: 'POST', body: fd }); haptic(); toast('Expense saved'); CACHE.projects = null; back(); }
+    catch (e) { $('#e_save').disabled = false; toast(e.message); }
+  };
+}
+
+async function schedule() {
+  const d = await api('/dashboard'); CACHE.projects = d.projects;
+  const act = d.projects.filter(p => p.status !== 'done');
+  let h = '<h1>Schedule</h1>';
+  if (!act.length) h += '<div class="card empty">No active projects.</div>';
+  for (const p of act) {
+    const x = await api('/projects/' + p.id);
+    h += `<h2><span onclick="go(()=>project(${p.id}))">${P() ? `<span class="dot ${p.rag}"></span>` : ''}${esc(p.name)}</span><span class="muted">${p.progress}% · due ${fmtD(p.end_date)}</span></h2><div class="card">${gantt(x.project, x.tasks)}</div>`;
+  }
+  $('#view').innerHTML = h;
+}
+
+let EXF = 'all';
+async function expenses() {
+  if (!CACHE.projects) CACHE.projects = (await api('/dashboard')).projects;
+  const list = await api('/expenses' + (EXF === 'all' ? '' : '?project=' + EXF));
+  const total = list.reduce((a, e) => a + e.amount, 0);
+  const f = [['all', 'All']].concat(P() ? [['abren', 'Abren office']] : []).concat(CACHE.projects.map(p => [String(p.id), p.name]));
+  $('#view').innerHTML = `<h1>${P() ? 'Expenses' : 'My expenses'}</h1>
+    <div class="seg">${f.map(([v, n]) => `<button class="${EXF === v ? 'on' : ''}" onclick="EXF='${v}';render(expenses)">${esc(n)}</button>`).join('')}</div>
+    <div class="kpis"><div class="kpi dark"><div class="lb">Total shown</div><div class="v">${brk(total)}</div><div class="s">${list.length} entries</div></div>
+    <div class="kpi"><div class="lb">With receipt</div><div class="v">${list.filter(e => e.receipt).length} / ${list.length}</div><div class="s">${list.filter(e => !e.receipt).length ? 'Some receipts missing' : 'All receipts in'}</div></div></div>
+    <div class="card">${expList(list, EXF === 'all')}</div>
+    ${P() && !DEMO ? '<button class="btn ghost" onclick="exportCSV()">Download all expenses (CSV)</button>' : ''}`;
+  loadThumbs();
+}
+async function exportCSV() {
+  const r = await api('/export.csv', { raw: true }); const u = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a'); a.href = u; a.download = 'abren-expenses.csv'; a.click();
+}
+
+async function team() {
+  if (!P()) return myAccount();
+  const users = await api('/users');
+  $('#view').innerHTML = `<h1>Team</h1><div class="muted" style="margin:-6px 0 10px">New people appear here after they open the tracker. Partners see money and profit; staff add expenses and update the schedule.</div>
+    <div class="card">${users.map(u => `<div class="exp"><div class="ic">${esc(u.name.slice(0, 2).toUpperCase())}</div>
+      <div class="mid"><div class="t">${esc(u.name)}</div><div class="muted">${u.username ? '@' + esc(u.username) : ''}</div></div>
+      ${u.id === ME.id ? '<span class="pill grey">You</span>' : `<select style="width:auto;padding:7px" onchange="setRole(${u.id},this.value)">${['pending', 'staff', 'partner', 'blocked'].map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select>`}</div>`).join('')}</div>
+    <h2>How the colours work</h2><div class="card legend">
+      <b>Expected profit</b> = contract value − budget.<br><b>Forecast profit</b> = contract value − (spent so far + budget still needed for the work not done).<br>
+      <span class="dot green"></span>Green: forecast at or above expected.<br><span class="dot yellow"></span>Yellow: up to 25% below expected.<br><span class="dot red"></span>Red: more than 25% below, or a loss.</div>`;
+}
+async function setRole(id, role) { await api('/users/' + id, { method: 'PUT', json: { role } }); haptic(); toast('Updated'); }
+function myAccount() { $('#view').innerHTML = `<h1>My account</h1><div class="card"><b>${esc(ME.name)}</b><div class="muted">Role: ${ME.role}</div><p class="muted" style="margin-top:8px">You can add expenses with receipts and update schedule progress. Profit figures are visible to partners only.</p></div>`; }
+
+// ---------------- start ----------------
+async function start() {
+  if (DEMO) $('#demo').hidden = false;
+  try { ME = await api('/me'); } catch (e) { $('#view').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+  $('#who').innerHTML = `${esc(ME.name)}<br><b style="color:var(--o)">${ME.role}</b>`;
+  if (!['partner', 'staff'].includes(ME.role)) {
+    $('#view').innerHTML = `<div class="card empty"><b style="font-size:17px;color:var(--k)">Welcome, ${esc(ME.name)}</b><br><br>Your access is waiting for approval by an Abren partner. You'll be able to log expenses once approved.</div>`; return;
+  }
+  if (!P()) $('#teamLb').textContent = 'Me';
+  $('#nav').hidden = false; TAB = 'home'; stack.length = 0; CACHE = {};
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.t === 'home'));
+  $('#teamLb').textContent = P() ? 'Team' : 'Me'; go(() => tabView('home'));
+}
+function switchAs(r) { Mock.as(r); start(); }
+start();
+</script>
+</body>
+</html>
