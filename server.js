@@ -49,6 +49,13 @@ CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON ledger BEGIN SELE
 CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger BEGIN SELECT RAISE(ABORT, 'The activity log is sealed'); END;
 CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER, by_pid TEXT, ai TEXT, at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);`);
+// v3.1: the first version started with sample data. Remove it once so the 3 partners start from zero.
+{ const d = db.prepare('SELECT data FROM doc WHERE id=1').get();
+  if (d && !JSON.parse(d.data).real) {
+    db.exec(`DROP TRIGGER IF EXISTS ledger_no_delete; DELETE FROM ledger; DELETE FROM doc;
+      CREATE TRIGGER ledger_no_delete BEFORE DELETE ON ledger BEGIN SELECT RAISE(ABORT, 'The activity log is sealed'); END;`);
+    console.log('Sample data removed. Starting real records.');
+  } }
 const kv = k => db.prepare('SELECT v FROM kv WHERE k=?').get(k)?.v || null;
 const setKv = (k, v) => db.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, v);
 const getDoc = () => db.prepare('SELECT * FROM doc WHERE id=1').get() || null;
@@ -234,7 +241,7 @@ api.post('/mimi', auth, member, W(async (req, res) => {
     const e = eth();
     const text = await claude(MIMI_MODEL, `TODAY: ${MONTHS[e.m - 1]} ${e.d}, ${e.y} (Ethiopian), ${today()} (Gregorian)\nASKED BY: ${NAMES[req.pid]}\nFACTS (from the app, exact):\n${facts}\nFINANCE SNAPSHOT (JSON):\n${ctx}\n\nQUESTION: ${q}`, 500, MIMI_RULES);
     res.json({ text, ai: true });
-  } catch (err) { console.error('mimi failed', err.message); res.json({ text: facts, ai: false }); }
+  } catch (err) { console.error('mimi failed', err.message); res.json({ text: facts, ai: false, err: err.message.slice(0, 160) }); }
 }));
 
 // manual backup to the person who asks
