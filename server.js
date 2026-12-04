@@ -18,6 +18,7 @@ const AI_KEY = process.env.ANTHROPIC_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';       // receipts
 const MIMI_MODEL = process.env.MIMI_MODEL || 'claude-sonnet-5-5';  // answers and reports
 const DEV = process.env.DEV === '1';                               // local testing only, never on Railway
+const VERSION = '3.7';
 const PARTNER_IDS = ['BF', 'MT', 'AG'];
 const NAMES = { BF: 'Bereketeab F.', MT: 'Matyos T.', AG: 'Amenti G.' };
 const TZ_H = 3;
@@ -56,6 +57,10 @@ CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);`);
       CREATE TRIGGER ledger_no_delete BEFORE DELETE ON ledger BEGIN SELECT RAISE(ABORT, 'The activity log is sealed'); END;`);
     console.log('Sample data removed. Starting real records.');
   } }
+// Free a partner name if that Telegram ID was removed from ADMIN_IDS (e.g. a test account).
+if (ADMIN_IDS.length) for (const m of db.prepare('SELECT tg_id,pid FROM members').all())
+  if (!ADMIN_IDS.includes(m.tg_id) && !(m.tg_id in FIXED_IDS())) { db.prepare('DELETE FROM members WHERE tg_id=?').run(m.tg_id); console.log('Released ' + m.pid + ' from removed ID ' + m.tg_id); }
+function FIXED_IDS() { return Object.fromEntries((process.env.PARTNERS || '').split(',').map(x => x.split(':').map(y => y.trim())).filter(x => x.length === 2).map(([p, id]) => [Number(id), p])); }
 const kv = k => db.prepare('SELECT v FROM kv WHERE k=?').get(k)?.v || null;
 const setKv = (k, v) => db.prepare('INSERT INTO kv (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, v);
 const getDoc = () => db.prepare('SELECT * FROM doc WHERE id=1').get() || null;
@@ -101,30 +106,51 @@ if (BOT_TOKEN && !DEV && !process.env.DISABLE_BOT) {
   bot.command('start', ctx => ctx.chat.type === 'private' ? ctx.reply(`Abren Tracker\nYour Telegram ID: ${ctx.from.id}`, open) : ctx.reply(APP_URL ? `Open the tracker: ${APP_URL}` : 'Tracker link not set.'));
   bot.command('chatid', ctx => ctx.reply(`Chat id: ${ctx.chat.id}`));
   bot.command('myid', ctx => ctx.reply(`Your Telegram ID: ${ctx.from.id}`));
+  // Telegram topics: type "/here requests" inside a topic and that kind of update goes there.
+  bot.command('here', ctx => {
+    if (ctx.chat.type === 'private') return ctx.reply('Use this inside your group, in the topic you want.');
+    if (!allowed(ctx.from.id)) return ctx.reply('Only the partners can set topics.');
+    const kind = (ctx.match || '').trim().toLowerCase();
+    if (!TOPIC_KINDS[kind]) return ctx.reply('Type one of:\n/here requests\n/here expenses\n/here site\n/here money\n/here mimi\n/here all\n\nPerson topics:\n/here bereketeab\n/here matyos\n/here amenti');
+    setKv('group', String(ctx.chat.id));
+    setKv('topic_' + kind, String(ctx.message.message_thread_id || ''));
+    ctx.reply(`✅ ${TOPIC_KINDS[kind]} will be posted in this ${ctx.message.message_thread_id ? 'topic' : 'chat'}.`);
+  });
+  bot.command('topics', ctx => ctx.reply(Object.entries(TOPIC_KINDS).map(([k, v]) => `${v}: ${kv('topic_' + k) ? 'set' : k === 'all' ? 'not set' : 'uses "all"'}`).join('\n')));
   bot.catch(e => console.error('bot error', e.message));
   bot.start({ drop_pending_updates: true });
   if (APP_URL) bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Tracker', web_app: { url: APP_URL } } }).catch(() => {});
 }
-function toGroup(text, photoId) {
-  if (!bot || !GROUP_CHAT_ID) return;
+const PERSON_TOPIC = { BF: 'bereketeab', MT: 'matyos', AG: 'amenti' };
+// Sends to the topic for this kind of update, and also to the topic of the partner who did it.
+function toGroup(text, photoId, kind = 'all', who = null) {
+  const chat = kv('group') || GROUP_CHAT_ID;
+  if (!bot || !chat) return;
+  const threads = new Set([Number(kv('topic_' + kind) || kv('topic_all') || 0)]);
+  if (who && PERSON_TOPIC[who] && kv('topic_' + PERSON_TOPIC[who])) threads.add(Number(kv('topic_' + PERSON_TOPIC[who])));
   const f = photoId && db.prepare('SELECT * FROM files WHERE id=?').get(photoId);
-  const p = f && f.mime.startsWith('image/') ? bot.api.sendPhoto(GROUP_CHAT_ID, new bot.InputFile(path.join(FILE_DIR, f.id)), { caption: text }) : bot.api.sendMessage(GROUP_CHAT_ID, text);
-  p.catch(e => console.error('group message failed', e.message));
+  for (const th of threads) {
+    const extra = th ? { message_thread_id: th } : {};
+    const p = f && f.mime.startsWith('image/') ? bot.api.sendPhoto(chat, new bot.InputFile(path.join(FILE_DIR, f.id)), { caption: text, ...extra }) : bot.api.sendMessage(chat, text, extra);
+    p.catch(e => console.error('group message failed', e.message));
+  }
 }
 
 // ---------- AI ----------
 async function claude(model, content, max = 600, system) {
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
     headers: { 'x-api-key': AI_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model, max_tokens: max, ...(system ? { system } : {}), messages: [{ role: 'user', content }] }) });
+    body: JSON.stringify({ model, max_tokens: max, ...(system ? { system } : {}), messages: [{ role: 'user', content }] }), signal: AbortSignal.timeout(30000) });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error?.message || String(r.status));
   return (j.content || []).map(c => c.text || '').join('').trim();
 }
 const MIMI_RULES = `You are Mimi, the AI accountant inside the Abren Design and Construction PLC tracker (Addis Ababa, Ethiopia).
-You only work with the finance numbers given to you. You never see the team chat.
+You help the 3 partners with anything they ask: tax, VAT, accounting, money, projects, construction business questions, or a quick general question.
+You never see the team chat, only the finance snapshot below.
 Rules:
-- Use only the numbers in FACTS. Never invent or recalculate a figure; if a number is not in FACTS, say you do not have it.
+- For Abren's own numbers, use only FACTS and the FINANCE SNAPSHOT. Never invent a company figure; if it is not there, say you do not have it yet and where to add it in the app.
+- General knowledge questions you answer from what you know, briefly.
 - Money is in Birr, written like "Br 12,500". Dates use the Ethiopian calendar first.
 - Ethiopian rules the app already applies: VAT 15%, monthly returns due day 30 of the next Ethiopian month, pension 7% employee and 11% employer, 2025 income tax brackets. TOT no longer exists.
 - Be short and plain: at most 6 lines, no long dashes, no markdown headings. Give the action to take.
@@ -139,7 +165,7 @@ const W = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(ne
 
 api.get('/me', auth, (req, res) => {
   const members = db.prepare('SELECT pid,last_seen FROM members').all();
-  res.json({ pid: req.pid, tgId: req.tg.id, taken: members.map(m => m.pid), names: NAMES, ai: !!AI_KEY });
+  res.json({ pid: req.pid, tgId: req.tg.id, taken: members.map(m => m.pid), names: NAMES, ai: !!AI_KEY, version: VERSION });
 });
 api.post('/claim', auth, (req, res) => {
   const p = req.body.pid;
@@ -147,7 +173,7 @@ api.post('/claim', auth, (req, res) => {
   if (!PARTNER_IDS.includes(p)) return res.status(400).json({ error: 'Pick a partner.' });
   if (db.prepare('SELECT 1 FROM members WHERE pid=?').get(p)) return res.status(409).json({ error: 'That name is already taken. Ask the others.' });
   db.prepare('INSERT INTO members (tg_id,pid,tg_name,last_seen) VALUES (?,?,?,?)').run(req.tg.id, p, req.tg.first_name || '', new Date().toISOString());
-  toGroup(`🔑 ${NAMES[p]} joined the Abren Tracker.`);
+  toGroup(`🔑 ${NAMES[p]} joined the Abren Tracker.`, null, 'all', p);
   res.json({ pid: p });
 });
 
@@ -167,6 +193,8 @@ api.get('/state', auth, member, (req, res) => {
 });
 
 // Save the shared data. Checks: no lost updates, the activity log only grows, new log lines are signed by the person saving.
+const TOPIC_KINDS = { requests: 'Money requests', expenses: 'Expenses and receipts', site: 'Site reports, materials, deliveries, problems, tasks', mimi: 'Mimi: tax alerts, payday, monthly report', money: 'Money in and out, approvals, payroll, taxes paid', bereketeab: 'Everything Bereketeab does', matyos: 'Everything Matyos does', amenti: 'Everything Amenti does', all: 'Everything else' };
+const TOPIC_OF = { req: 'requests', exp: 'expenses', site: 'site', material: 'site', delivery: 'site', problem: 'site', task: 'site', note: 'site', mimi: 'mimi' };
 const CHAT_LABEL = { req: 'Money request', exp: 'Expense', site: 'Site report', material: 'Materials needed', delivery: 'Delivery', problem: '⚠️ Problem', task: 'Task', note: 'Note', mimi: 'Mimi' };
 api.post('/state', auth, member, (req, res) => {
   const { version, data, ctx } = req.body || {};
@@ -189,6 +217,13 @@ api.post('/state', auth, member, (req, res) => {
     for (const e of (cur ? added : data.ledger)) ins.run(e.n, e.who, e.what, e.amt || 0, e.kind || 'info', e.h, req.tg.id);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
+  // every new activity-log line that matters goes to Telegram too: approvals, money in and out, changes
+  if (cur) for (const e of added) {
+    if (e.kind === 'req' || e.kind === 'info' && !e.amt) continue; // requests already go out from the chat card
+    const icon = { in: '🟢', out: '🔴', ok: '✅', no: '❌', edit: '✏️', info: 'ℹ️' }[e.kind] || '•';
+    const kind = e.kind === 'ok' || e.kind === 'no' ? 'requests' : 'money';
+    toGroup(`${icon} ${e.what}${e.amt ? '\n' + (e.kind === 'in' ? '+' : e.kind === 'out' ? '−' : '') + br(e.amt) : ''}\n${NAMES[e.who] || 'Mimi'} · log #${e.n}`, null, kind, e.who);
+  }
   // tell the Telegram group about new reports and requests (not plain chat)
   if (cur) for (const c of (data.chat || []).slice((old.chat || []).length)) {
     if (c.k === 'text') continue;
@@ -197,7 +232,7 @@ api.post('/state', auth, member, (req, res) => {
     if (c.k === 'req') { const r = (data.reqs || []).find(x => x.id === c.ref); if (r) text += `\n${br(r.amt)} to ${r.payee}\n${r.why || ''}\n${r.amt > 100000 ? 'Needs both other partners' : 'Needs one other partner'}. Approve in the app.`; }
     else if (c.k === 'exp') { const r = (data.reports || []).find(x => x.id === c.ref); if (r) { text += `\n${r.cat} · ${br(r.amt)}${r.payee ? ' · ' + r.payee : ''}`; photo = (r.fids || [])[0]; } }
     else text += `\n${c.title || ''}${c.text ? '\n' + c.text : ''}`;
-    toGroup(text, photo);
+    toGroup(text, photo, TOPIC_OF[c.k] || 'all', c.by);
   }
   res.json({ version: ver });
 });
@@ -247,6 +282,7 @@ api.post('/mimi', auth, member, W(async (req, res) => {
 // manual backup to the person who asks
 api.post('/backup', auth, member, W(async (req, res) => { await backupNow(req.tg.id, 'Backup you asked for'); res.json({ ok: true }); }));
 
+api.get('/health', (req, res) => res.json({ ok: true, version: VERSION, ai: !!AI_KEY, bot: !!bot }));
 app.use('/api', api);
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
 app.use((err, req, res, next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || 'Server error' }); });
@@ -264,16 +300,16 @@ async function monthlyReport() {
   const e = eth(); const prev = MONTHS[(e.m + 10) % 12];
   let text = `📊 Mimi monthly report: ${prev}\nOpen the tracker for the full numbers.`;
   if (AI_KEY) { try { text = '📊 ' + await claude(MIMI_MODEL, `Write the short monthly finance report for ${prev} for the 3 partners, for a Telegram message. Cover money in and out, VAT receipts goal, taxes due on ${MONTHS[e.m - 1]} 30, payroll, and the top 3 actions.\nFINANCE SNAPSHOT (JSON):\n${d.ctx.slice(0, 6000)}`, 700, MIMI_RULES); } catch (err) { console.error('report failed', err.message); } }
-  toGroup(text);
+  toGroup(text, null, 'mimi');
 }
 function tick() {
   const t = local(), h = t.getUTCHours(), e = eth(t), key = today();
   if (h >= 9 && kv('last_daily') !== key) {
     setKv('last_daily', key);
     const m = MONTHS[e.m - 1];
-    if (e.m <= 12 && e.d >= 25 && e.d < 30) toGroup(`⏰ Mimi: VAT, payroll tax, pension and withholding for ${MONTHS[(e.m + 10) % 12]} are due ${m} 30. ${30 - e.d} day${30 - e.d === 1 ? '' : 's'} left. Upload any missing receipts today.`);
-    if (e.m <= 12 && e.d === 30) toGroup(`🚨 Mimi: today is ${m} 30, the last day to file and pay last month's taxes.`);
-    if (e.m <= 12 && e.d === 23) toGroup(`💰 Mimi: payday is ${m} 26. Check overtime hours and advances in Finance > Payroll.`);
+    if (e.m <= 12 && e.d >= 25 && e.d < 30) toGroup(`⏰ Mimi: VAT, payroll tax, pension and withholding for ${MONTHS[(e.m + 10) % 12]} are due ${m} 30. ${30 - e.d} day${30 - e.d === 1 ? '' : 's'} left. Upload any missing receipts today.`, null, 'mimi');
+    if (e.m <= 12 && e.d === 30) toGroup(`🚨 Mimi: today is ${m} 30, the last day to file and pay last month's taxes.`, null, 'mimi');
+    if (e.m <= 12 && e.d === 23) toGroup(`💰 Mimi: payday is ${m} 26. Check overtime hours and advances in Finance > Payroll.`, null, 'mimi');
     if (e.d === 1 && e.m !== 13) monthlyReport().catch(() => {});
   }
   const bc = process.env.BACKUP_CHAT_ID || ADMIN_IDS[0];
@@ -281,5 +317,5 @@ function tick() {
 }
 setInterval(tick, 10 * 60 * 1000); setTimeout(tick, 15000);
 
-if (require.main === module) app.listen(PORT, () => console.log(`Abren tracker v3 on :${PORT}${DEV ? ' (DEV mode)' : ''}`));
+if (require.main === module) app.listen(PORT, () => console.log(`Abren tracker v${VERSION} on :${PORT}${DEV ? ' (DEV mode)' : ''}`));
 module.exports = { app, eth, chainOk };
