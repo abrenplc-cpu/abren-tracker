@@ -18,7 +18,7 @@ const AI_KEY = process.env.ANTHROPIC_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';       // receipts
 const MIMI_MODEL = process.env.MIMI_MODEL || 'claude-sonnet-5-5';  // answers and reports
 const DEV = process.env.DEV === '1';                               // local testing only, never on Railway
-const VERSION = '5.2';
+const VERSION = '5.3';
 const PARTNER_IDS = ['BF', 'MT', 'AG'];
 const NAMES = { BF: 'Bereketeab F.', MT: 'Matyos T.', AG: 'Amenti G.' };
 const TZ_H = 3;
@@ -237,7 +237,12 @@ api.post('/state', auth, member, (req, res) => {
   }
   // tell the Telegram group about new reports and requests (not plain chat)
   if (cur) for (const c of (data.chat || []).slice((old.chat || []).length)) {
-    if (c.k === 'text') { dmPartners(`💬 ${NAMES[c.by] || 'Mimi'}: ${String(c.text || '').slice(0, 300)}`, c.by, 'chat', data); continue; }
+    if (c.k === 'text') {
+      const nm = NAMES[c.by] || 'Mimi', body = String(c.text || '').slice(0, 300), rq = c.rq || null;
+      if (c.ask && rq) { const t = `❓ ${nm} asks ${NAMES[rq.by] || ''} about: ${String(rq.text || '').slice(0, 80)}\n\n${body}\n\nReply in the app chat.`; toGroup(t, null, 'requests', rq.by); dmPartners(t, c.by, 'dm', data); continue; }
+      if (rq) { dmPartners(`↩ ${nm} replied to ${NAMES[rq.by] || 'Mimi'} ("${String(rq.text || '').slice(0, 60)}"):\n${body}`, c.by, 'chat', data); continue; }
+      dmPartners(`💬 ${nm}: ${body}`, c.by, 'chat', data); continue;
+    }
     const who = NAMES[c.by] || 'Mimi';
     let text = `${CHAT_LABEL[c.k] || 'Update'} from ${who}`, photo = null;
     if (c.k === 'req') { const r = (data.reqs || []).find(x => x.id === c.ref); if (r) text += `\n${br(r.amt)} to ${r.payee}\n${r.why || ''}\n${r.amt > 100000 ? 'Needs both other partners' : 'Needs one other partner'}. Approve in the app.`; }
