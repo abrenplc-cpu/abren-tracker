@@ -18,7 +18,7 @@ const AI_KEY = process.env.ANTHROPIC_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';       // receipts
 const MIMI_MODEL = process.env.MIMI_MODEL || 'claude-sonnet-5-5';  // answers and reports
 const DEV = process.env.DEV === '1';                               // local testing only, never on Railway
-const VERSION = '3.7';
+const VERSION = '4.4';
 const PARTNER_IDS = ['BF', 'MT', 'AG'];
 const NAMES = { BF: 'Bereketeab F.', MT: 'Matyos T.', AG: 'Amenti G.' };
 const TZ_H = 3;
@@ -89,7 +89,7 @@ function auth(req, res, next) {
   let tg = verifyInitData(req.get('X-Telegram-Init-Data'));
   if (!tg && DEV) { const p = req.get('X-Dev-As') || 'BF'; tg = { id: 1000 + PARTNER_IDS.indexOf(p), first_name: NAMES[p] }; if (!db.prepare('SELECT 1 FROM members WHERE pid=?').get(p)) db.prepare('INSERT OR IGNORE INTO members (tg_id,pid,tg_name) VALUES (?,?,?)').run(tg.id, p, tg.first_name); }
   if (!tg) return res.status(401).json({ error: 'Open this app from Telegram.' });
-  if (!DEV && !allowed(tg.id)) return res.status(403).json({ error: 'This tracker is for the Abren partners only.', tgId: tg.id });
+  if (!DEV && !allowed(tg.id)) return res.status(403).json({ error: 'This tracker is for the Abren team only.', tgId: tg.id });
   if (FIXED[tg.id]) db.prepare('INSERT INTO members (tg_id,pid,tg_name) VALUES (?,?,?) ON CONFLICT(tg_id) DO UPDATE SET pid=excluded.pid').run(tg.id, FIXED[tg.id], tg.first_name || '');
   const m = db.prepare('SELECT * FROM members WHERE tg_id=?').get(tg.id);
   if (m) db.prepare('UPDATE members SET last_seen=? WHERE tg_id=?').run(new Date().toISOString(), tg.id);
@@ -109,7 +109,7 @@ if (BOT_TOKEN && !DEV && !process.env.DISABLE_BOT) {
   // Telegram topics: type "/here requests" inside a topic and that kind of update goes there.
   bot.command('here', ctx => {
     if (ctx.chat.type === 'private') return ctx.reply('Use this inside your group, in the topic you want.');
-    if (!allowed(ctx.from.id)) return ctx.reply('Only the partners can set topics.');
+    if (!allowed(ctx.from.id)) return ctx.reply('Only the team can set topics.');
     const kind = (ctx.match || '').trim().toLowerCase();
     if (!TOPIC_KINDS[kind]) return ctx.reply('Type one of:\n/here requests\n/here expenses\n/here site\n/here money\n/here mimi\n/here all\n\nPerson topics:\n/here bereketeab\n/here matyos\n/here amenti');
     setKv('group', String(ctx.chat.id));
@@ -126,7 +126,7 @@ const PERSON_TOPIC = { BF: 'bereketeab', MT: 'matyos', AG: 'amenti' };
 function toGroup(text, photoId, kind = 'all', who = null) {
   const chat = kv('group') || GROUP_CHAT_ID;
   if (!bot || !chat) return;
-  const threads = new Set([Number(kv('topic_' + kind) || kv('topic_all') || 0)]);
+  const threads = new Set([Number(kv('topic_' + kind) || kv('topic_all') || 0), Number(kv('topic_all') || 0)]);
   if (who && PERSON_TOPIC[who] && kv('topic_' + PERSON_TOPIC[who])) threads.add(Number(kv('topic_' + PERSON_TOPIC[who])));
   const f = photoId && db.prepare('SELECT * FROM files WHERE id=?').get(photoId);
   for (const th of threads) {
@@ -136,6 +136,16 @@ function toGroup(text, photoId, kind = 'all', who = null) {
   }
 }
 
+// Personal Telegram notifications to partners (not to the person who did it), following each partner's settings in the app.
+function dmPartners(text, actor, pref, data) {
+  if (!bot) return;
+  for (const m of db.prepare('SELECT tg_id,pid FROM members').all()) {
+    if (m.pid === actor) continue;
+    const n = ((data && data.notif) || {})[m.pid] || {};
+    if (n[pref] === false) continue;
+    bot.api.sendMessage(m.tg_id, text).catch(() => {});
+  }
+}
 // ---------- AI ----------
 async function claude(model, content, max = 600, system) {
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
@@ -222,17 +232,19 @@ api.post('/state', auth, member, (req, res) => {
     if (e.kind === 'req' || e.kind === 'info' && !e.amt) continue; // requests already go out from the chat card
     const icon = { in: '🟢', out: '🔴', ok: '✅', no: '❌', edit: '✏️', info: 'ℹ️' }[e.kind] || '•';
     const kind = e.kind === 'ok' || e.kind === 'no' ? 'requests' : 'money';
+    dmPartners(`${icon} ${e.what}${e.amt ? ' · ' + br(e.amt) : ''}\n${NAMES[e.who] || 'Mimi'}`, e.who, 'dm', data);
     toGroup(`${icon} ${e.what}${e.amt ? '\n' + (e.kind === 'in' ? '+' : e.kind === 'out' ? '−' : '') + br(e.amt) : ''}\n${NAMES[e.who] || 'Mimi'} · log #${e.n}`, null, kind, e.who);
   }
   // tell the Telegram group about new reports and requests (not plain chat)
   if (cur) for (const c of (data.chat || []).slice((old.chat || []).length)) {
-    if (c.k === 'text') continue;
+    if (c.k === 'text') { dmPartners(`💬 ${NAMES[c.by] || 'Mimi'}: ${String(c.text || '').slice(0, 300)}`, c.by, 'chat', data); continue; }
     const who = NAMES[c.by] || 'Mimi';
     let text = `${CHAT_LABEL[c.k] || 'Update'} from ${who}`, photo = null;
     if (c.k === 'req') { const r = (data.reqs || []).find(x => x.id === c.ref); if (r) text += `\n${br(r.amt)} to ${r.payee}\n${r.why || ''}\n${r.amt > 100000 ? 'Needs both other partners' : 'Needs one other partner'}. Approve in the app.`; }
     else if (c.k === 'exp') { const r = (data.reports || []).find(x => x.id === c.ref); if (r) { text += `\n${r.cat} · ${br(r.amt)}${r.payee ? ' · ' + r.payee : ''}`; photo = (r.fids || [])[0]; } }
     else text += `\n${c.title || ''}${c.text ? '\n' + c.text : ''}`;
     toGroup(text, photo, TOPIC_OF[c.k] || 'all', c.by);
+    dmPartners(text, c.by, 'dm', data);
   }
   res.json({ version: ver });
 });
@@ -295,11 +307,37 @@ async function backupNow(chatId, label) {
   try { await bot.api.sendDocument(chatId, new bot.InputFile(file, `abren-tracker-v3-${today()}.db`), { caption: `🗄 ${label} ${today()}\nKeep this file. It restores everything.` }); }
   finally { fs.rm(file, { force: true }, () => {}); }
 }
+const ekey = e => e.y + '-' + e.m;
+function docData() { const d = getDoc(); return d ? JSON.parse(d.data) : null; }
+function moneySums(data, since) {
+  const ms = (data.moves || []).filter(m => Date.parse(m.d) >= since);
+  const isIn = m => m.kind === 'in' || m.kind === 'collect' || (m.kind === 'capital' && m.dir === 'in');
+  const isOut = m => ['out', 'report', 'payroll', 'tax', 'creditpay'].includes(m.kind) || (m.kind === 'capital' && m.dir === 'out');
+  return { ms, tin: ms.filter(isIn).reduce((a, m) => a + m.amt, 0), tout: ms.filter(isOut).reduce((a, m) => a + m.amt, 0), isOut };
+}
+function weeklyText() {
+  const data = docData(); if (!data) return null;
+  const { ms, tin, tout, isOut } = moneySums(data, Date.now() - 7 * 864e5);
+  const banks = (data.banks || []).reduce((a, b) => a + b.bal, 0), onHand = (data.users || []).reduce((a, u) => a + Math.max(0, u.cash), 0);
+  const e = eth(); const left = e.m === 13 ? 0 : 30 - e.d;
+  const proj = (data.projects || []).filter(p => p.type !== 'Pending').map(p => {
+    const sp = (p.spentR || 0) + (p.spentN || 0), wk = ms.filter(m => m.pid == p.id && isOut(m)).reduce((a, m) => a + m.amt, 0);
+    return `• ${p.name}: ${p.progress || 0}% done, spent ${br(wk)} this week, ${br(sp)} of ${br(p.budget)}${sp > p.budget ? ' ⚠️ over budget' : ''}`; });
+  const od = (data.inv || []).filter(i => !i.paid && i.due < 0);
+  const held = (data.users || []).filter(u => u.cash > 0).map(u => `• ${NAMES[u.id] || u.name}: ${br(u.cash)} to report`);
+  return `📊 Weekly report\nMoney in ${br(tin)} · out ${br(tout)}\nBanks ${br(banks)} · on hand ${br(onHand)}\n${od.length ? 'Overdue from clients ' + br(od.reduce((a, i) => a + i.amt, 0)) + '\n' : ''}\nProjects\n${proj.join('\n') || 'No active projects'}\n\n${held.length ? 'To report before ' + MONTHS[e.m - 1] + ' 30\n' + held.join('\n') + '\n\n' : ''}Month closes in ${left} day${left === 1 ? '' : 's'}.`;
+}
+function closeText(e) {
+  const data = docData(); if (!data) return null;
+  const start = Date.now() - 30 * 864e5; const { tin, tout } = moneySums(data, start);
+  const held = (data.users || []).filter(u => u.cash > 0).map(u => `• ${NAMES[u.id] || u.name}: ${br(u.cash)} comes off salary`);
+  return `🔒 ${MONTHS[e.m - 1]} ${e.y} is closed\nMoney in ${br(tin)} · out ${br(tout)}\nBanks ${br((data.banks || []).reduce((a, b) => a + b.bal, 0))}\n\n${held.length ? 'Not reported at close\n' + held.join('\n') : '✅ Everyone reported everything.'}\n\nPay salaries from Finance > Payroll. Taxes for ${MONTHS[e.m - 1]} are due ${MONTHS[e.m % 12]} 30.`;
+}
 async function monthlyReport() {
   const d = getDoc(); if (!d || !d.ctx) return;
-  const e = eth(); const prev = MONTHS[(e.m + 10) % 12];
+  const e = eth(); const prev = MONTHS[e.m - 1];
   let text = `📊 Mimi monthly report: ${prev}\nOpen the tracker for the full numbers.`;
-  if (AI_KEY) { try { text = '📊 ' + await claude(MIMI_MODEL, `Write the short monthly finance report for ${prev} for the 3 partners, for a Telegram message. Cover money in and out, VAT receipts goal, taxes due on ${MONTHS[e.m - 1]} 30, payroll, and the top 3 actions.\nFINANCE SNAPSHOT (JSON):\n${d.ctx.slice(0, 6000)}`, 700, MIMI_RULES); } catch (err) { console.error('report failed', err.message); } }
+  if (AI_KEY) { try { text = '📊 ' + await claude(MIMI_MODEL, `Write the short monthly finance report for ${prev} for the 3 partners, for a Telegram message. Cover money in and out, VAT receipts goal, taxes due on ${MONTHS[e.m % 12]} 30, payroll, cash not reported by the team, and the top 3 actions.\nFINANCE SNAPSHOT (JSON):\n${d.ctx.slice(0, 6000)}`, 700, MIMI_RULES); } catch (err) { console.error('report failed', err.message); } }
   toGroup(text, null, 'mimi');
 }
 function tick() {
@@ -309,13 +347,37 @@ function tick() {
     const m = MONTHS[e.m - 1];
     if (e.m <= 12 && e.d >= 25 && e.d < 30) toGroup(`⏰ Mimi: VAT, payroll tax, pension and withholding for ${MONTHS[(e.m + 10) % 12]} are due ${m} 30. ${30 - e.d} day${30 - e.d === 1 ? '' : 's'} left. Upload any missing receipts today.`, null, 'mimi');
     if (e.m <= 12 && e.d === 30) toGroup(`🚨 Mimi: today is ${m} 30, the last day to file and pay last month's taxes.`, null, 'mimi');
-    if (e.m <= 12 && e.d === 23) toGroup(`💰 Mimi: payday is ${m} 26. Check overtime hours and advances in Finance > Payroll.`, null, 'mimi');
-    if (e.d === 1 && e.m !== 13) monthlyReport().catch(() => {});
+    if (e.m <= 12 && e.d === 28) toGroup(`💰 Mimi: the month closes ${m} 30. Salaries are counted from the reports. Check overtime hours and advances in Finance > Payroll.`, null, 'mimi');
+    try {
+      const d = getDoc(); const data = d ? JSON.parse(d.data) : null;
+      if (data) {
+        const day = new Date(new Date().toDateString()).getTime();
+        const pidTg = Object.fromEntries(db.prepare('SELECT tg_id,pid FROM members').all().map(r => [r.pid, r.tg_id]));
+        for (const i of (data.inv || []).filter(i => !i.paid)) {
+          const p = (data.projects || []).find(x => x.id === i.pid) || {};
+          const due = i.dueD ? Math.round((Date.parse(i.dueD) - day) / 864e5) : i.due;
+          if (due === 5 || due === 0 || (due < 0 && due % 3 === 0)) {
+            const who = p.via && p.via !== 'abren' ? p.via : null;
+            const msg = `💰 Collect: ${p.name || 'Project'} · ${i.t} · ${br(i.amt)}\n${due > 0 ? 'Due in ' + due + ' days' : due === 0 ? 'Due today' : 'Overdue ' + (-due) + ' days'}${who ? '\n' + NAMES[who] + ' collects this payment.' : '\nAbren collects this payment.'}`;
+            toGroup(msg, null, 'money', who);
+            if (who && pidTg[who] && bot) bot.api.sendMessage(pidTg[who], msg).catch(() => {});
+          }
+        }
+        if (e.m <= 12 && [23, 27, 29, 30].includes(e.d)) for (const u of (data.users || []).filter(u => u.cash > 0)) {
+          const left = 30 - e.d;
+          const msg = left === 0 ? `⚠️ Mimi: the month closes today. ${NAMES[u.id]} still holds ${br(u.cash)} unreported. It comes off this month's salary.` : `⏰ Mimi: ${left} day${left > 1 ? 's' : ''} to month close (${m} 30). ${NAMES[u.id]} holds ${br(u.cash)}. Report it with receipts or return it, or it comes off salary.`;
+          toGroup(msg, null, 'mimi', u.id);
+          if (pidTg[u.id] && bot) bot.api.sendMessage(pidTg[u.id], msg).catch(() => {});
+        }
+      }
+    } catch (err) { console.error('reminders failed', err.message); }
   }
+  if (h >= 18 && t.getUTCDay() === 6 && kv('last_weekly') !== key) { setKv('last_weekly', key); try { const r = weeklyText(); if (r) toGroup(r, null, 'mimi'); } catch (err) { console.error('weekly failed', err.message); } }
+  if (h >= 18 && (e.d === 30 || (e.m === 13 && e.d >= 5)) && kv('last_close') !== ekey(e)) { setKv('last_close', ekey(e)); try { const r = closeText(e); if (r) toGroup(r, null, 'mimi'); } catch (err) { console.error('close failed', err.message); } monthlyReport().catch(() => {}); }
   const bc = process.env.BACKUP_CHAT_ID || ADMIN_IDS[0];
   if (h >= 23 && kv('last_backup') !== key && bot && bc) { setKv('last_backup', key); backupNow(bc, 'Nightly backup').catch(err => console.error('backup failed', err.message)); }
 }
 setInterval(tick, 10 * 60 * 1000); setTimeout(tick, 15000);
 
 if (require.main === module) app.listen(PORT, () => console.log(`Abren tracker v${VERSION} on :${PORT}${DEV ? ' (DEV mode)' : ''}`));
-module.exports = { app, eth, chainOk };
+module.exports = { app, eth, chainOk, weeklyText, closeText };
