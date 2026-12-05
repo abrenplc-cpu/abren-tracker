@@ -18,7 +18,7 @@ const AI_KEY = process.env.ANTHROPIC_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';       // receipts
 const MIMI_MODEL = process.env.MIMI_MODEL || 'claude-sonnet-5-5';  // answers and reports
 const DEV = process.env.DEV === '1';                               // local testing only, never on Railway
-const VERSION = '4.4';
+const VERSION = '5.2';
 const PARTNER_IDS = ['BF', 'MT', 'AG'];
 const NAMES = { BF: 'Bereketeab F.', MT: 'Matyos T.', AG: 'Amenti G.' };
 const TZ_H = 3;
@@ -266,7 +266,7 @@ api.post('/upload', auth, member, upload.single('file'), W(async (req, res) => {
       const media = isPdf ? 'application/pdf' : (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime) ? mime : 'image/jpeg');
       const text = await claude(AI_MODEL, [
         { type: isPdf ? 'document' : 'image', source: { type: 'base64', media_type: media, data: req.file.buffer.toString('base64') } },
-        { type: 'text', text: 'This is a receipt, invoice or bank transfer screenshot from Ethiopia (Amharic or English, may use the Ethiopian calendar). Reply with JSON only: {"kind":"vat_receipt"|"receipt"|"transfer"|"other","supplier":string|null,"tin":string|null,"total":number|null,"vat":number|null,"date":"YYYY-MM-DD" Gregorian|null}. total is the full amount paid in Birr. vat is the VAT amount printed on it, or null if none is printed.' }], 300);
+        { type: 'text', text: 'This is a receipt, invoice or bank transfer screenshot from Ethiopia (Amharic or English, may use the Ethiopian calendar). Reply with JSON only: {"kind":"vat_receipt"|"receipt"|"transfer"|"other","supplier":string|null,"tin":string|null,"total":number|null,"vat":number|null,"date":"YYYY-MM-DD" Gregorian|null,"from":string|null,"to":string|null}. total is the full amount paid or transferred in Birr. For a transfer, from is the sender name and bank, to is the receiver name and bank or account. vat is the VAT amount printed on it, or null if none is printed.' }], 300);
       const m = text.match(/\{[\s\S]*\}/); ai = m ? JSON.parse(m[0]) : null;
       db.prepare('UPDATE files SET ai=? WHERE id=?').run(JSON.stringify(ai), id);
     } catch (e) { console.error('receipt read failed', e.message); }
@@ -291,12 +291,34 @@ api.post('/mimi', auth, member, W(async (req, res) => {
   } catch (err) { console.error('mimi failed', err.message); res.json({ text: facts, ai: false, err: err.message.slice(0, 160) }); }
 }));
 
+// bank statement reader: returns lines for reconciliation
+api.post('/statement', auth, member, upload.single('file'), W(async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file' });
+  if (!AI_KEY) return res.status(400).json({ error: 'Mimi AI is not connected, so type the closing balance.' });
+  const mime = req.file.mimetype || ''; const isPdf = mime === 'application/pdf';
+  const media = isPdf ? 'application/pdf' : (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime) ? mime : 'image/jpeg');
+  try {
+    const text = await claude(AI_MODEL, [
+      { type: isPdf ? 'document' : 'image', source: { type: 'base64', media_type: media, data: req.file.buffer.toString('base64') } },
+      { type: 'text', text: 'This is an Ethiopian bank statement (CBE, Awash or another bank). Reply with JSON only: {"closing":number|null,"lines":[{"date":"YYYY-MM-DD","desc":string,"amt":number}]}. amt is positive for money in (credit) and negative for money out (debit), in Birr. closing is the last balance shown. At most 60 lines.' }], 2500);
+    const m = text.match(/\{[\s\S]*\}/); const j = m ? JSON.parse(m[0]) : null;
+    if (!j || !Array.isArray(j.lines)) return res.status(422).json({ error: 'Could not read the statement. Type the balance.' });
+    res.json(j);
+  } catch (e) { console.error('statement failed', e.message); res.status(500).json({ error: 'Could not read the statement. Type the balance.' }); }
+}));
+// send a generated document to the person's Telegram as an HTML file (open it, then print to PDF)
+api.post('/senddoc', auth, member, W(async (req, res) => {
+  if (!bot) return res.status(400).json({ error: 'The bot is not running.' });
+  const html = String(req.body.html || '').slice(0, 2e6), title = String(req.body.title || 'Abren document').replace(/[^\w .·-]+/g, '').slice(0, 80) || 'Abren document';
+  await bot.api.sendDocument(req.tg.id, new bot.InputFile(Buffer.from(html, 'utf8'), title + '.html'), { caption: '📄 ' + title + '\nOpen it and use Print or Share to save as PDF.' });
+  res.json({ ok: true });
+}));
 // manual backup to the person who asks
 api.post('/backup', auth, member, W(async (req, res) => { await backupNow(req.tg.id, 'Backup you asked for'); res.json({ ok: true }); }));
 
 api.get('/health', (req, res) => res.json({ ok: true, version: VERSION, ai: !!AI_KEY, bot: !!bot }));
 app.use('/api', api);
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0, etag: false, lastModified: false, setHeaders: (res, p) => { if (p.endsWith('.html')) res.set('Cache-Control', 'no-store, no-cache, must-revalidate'); } }));
 app.use((err, req, res, next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || 'Server error' }); });
 
 // ---------- backups and reminders ----------

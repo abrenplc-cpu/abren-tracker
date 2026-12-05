@@ -1,6 +1,6 @@
 {
   "name": "abren-project-tracker",
-  "version": "4.4.0",
+  "version": "5.2.0",
   "description": "Abren Tracker v3: Telegram Mini App",
   "main": "server.js",
   "scripts": {
